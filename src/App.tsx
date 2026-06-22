@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderAscii } from "./generators/ascii.ts";
 import { generateC } from "./generators/c.ts";
+import { generateVest } from "./generators/vest.ts";
 import { validate } from "./ir/index.ts";
 import { tcpHeader, presets } from "./fixtures/index.ts";
 import type { HeaderSpec } from "./ir/index.ts";
@@ -8,7 +9,7 @@ import { GridEditor } from "./editor/GridEditor.tsx";
 import { Inspector } from "./editor/Inspector.tsx";
 import { useHistory } from "./editor/useHistory.ts";
 
-type Target = "ascii" | "c";
+type Target = "ascii" | "c" | "vest";
 
 const isTextEntry = (el: Element | null) =>
   !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
@@ -22,7 +23,7 @@ export function App() {
 
   const diags = useMemo(() => validate(spec), [spec]);
   const output = useMemo(
-    () => (target === "ascii" ? renderAscii(spec) : generateC(spec)),
+    () => (target === "ascii" ? renderAscii(spec) : target === "c" ? generateC(spec) : generateVest(spec)),
     [spec, target],
   );
 
@@ -109,9 +110,9 @@ export function App() {
       </div>
 
       <div style={{ display: "flex", gap: 8, margin: "16px 0 8px" }}>
-        {(["ascii", "c"] as const).map((t) => (
+        {(["ascii", "c", "vest"] as const).map((t) => (
           <button key={t} onClick={() => setTarget(t)} style={{ ...btn, background: target === t ? "#222" : "#fff", color: target === t ? "#fff" : "#222" }}>
-            {t === "ascii" ? "ASCII diagram" : "C struct"}
+            {t === "ascii" ? "ASCII diagram" : t === "c" ? "C struct" : "Vest (.vest)"}
           </button>
         ))}
       </div>

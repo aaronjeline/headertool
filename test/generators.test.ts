@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { renderAscii } from "../src/generators/ascii.ts";
 import { generateC } from "../src/generators/c.ts";
-import { validate, hasErrors } from "../src/ir/index.ts";
+import { generateVest } from "../src/generators/vest.ts";
+import { place, validate, hasErrors } from "../src/ir/index.ts";
 import { tcpHeader, presets } from "../src/fixtures/index.ts";
 
 describe("ASCII generator", () => {
@@ -37,6 +38,42 @@ describe("C generator", () => {
 
   it("matches the committed snapshot", () => {
     expect(generateC(tcpHeader)).toMatchSnapshot();
+  });
+});
+
+describe("Vest generator", () => {
+  it("emits a big-endian struct combinator with packed sub-byte fields", () => {
+    const v = generateVest(tcpHeader);
+    expect(v).toContain("!BIG_ENDIAN");
+    expect(v).toContain("tcp_header = {");
+    expect(v).toContain("source_port: u16,");
+    // Data Offset + Reserved + the six flag bits coalesce into one 16-bit field.
+    expect(v).toContain("data_offset_reserved_urg_ack_psh_rst_syn_fin: u16,");
+    expect(v).toContain("data_offset = (x >> 12) & 0xf");
+    expect(v).toContain("options: Tail,");
+  });
+
+  it("packs IPv4 version/IHL into a u8 and flags/fragment-offset into a u16", () => {
+    const v = generateVest(presets.find((p) => p.id === "ipv4")!.spec);
+    expect(v).toContain("version_ihl: u8,");
+    expect(v).toContain("flags_fragment_offset: u16,");
+    expect(v).toContain("source_address: u32,");
+  });
+
+  it("emits no field wider than 64 bits and never splits a byte across two fields", () => {
+    // The preset fixed headers are all byte-aligned, so the packer should never
+    // need a bytes/over-64 fallback or leave a partial byte. Guards the grouping.
+    for (const p of presets) {
+      const fixedBits = place(p.spec)
+        .filter((f) => f.kind !== "variable")
+        .reduce((s, f) => s + f.bitWidth, 0);
+      expect(fixedBits % 8, p.label).toBe(0);
+      expect(generateVest(p.spec), p.label).not.toContain("cannot represent in Vest");
+    }
+  });
+
+  it("matches the committed snapshot", () => {
+    expect(generateVest(tcpHeader)).toMatchSnapshot();
   });
 });
 
