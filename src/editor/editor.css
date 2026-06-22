@@ -1,0 +1,24 @@
+.ht-field {
+  cursor: grab;
+}
+.ht-field:active {
+  cursor: grabbing;
+}
+.ht-field .ht-rect {
+  transition: filter 0.08s ease;
+}
+.ht-field:hover .ht-rect {
+  filter: brightness(1.12);
+}
+.ht-dragging .ht-rect {
+  opacity: 0.3 !important;
+}
+.ht-handle {
+  cursor: ew-resize;
+}
+.ht-handle:hover {
+  opacity: 0.65 !important;
+}
+.ht-caret {
+  pointer-events: none;
+}
