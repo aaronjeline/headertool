@@ -9,7 +9,7 @@ import { GridEditor } from "./editor/GridEditor.tsx";
 import { Inspector } from "./editor/Inspector.tsx";
 import { useHistory } from "./editor/useHistory.ts";
 
-type Target = "ascii" | "c" | "vest";
+type Target = "ascii" | "c" | "vest" | "json";
 
 const isTextEntry = (el: Element | null) =>
   !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
@@ -21,14 +21,95 @@ export function App() {
   const [target, setTarget] = useState<Target>("ascii");
   const workspaceRef = useRef<HTMLDivElement>(null);
 
+  const [jsonText, setJsonText] = useState(() => JSON.stringify(tcpHeader, null, 2));
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const jsonFocusedRef = useRef(false);
+  const lastValidSpecRef = useRef<HeaderSpec>(tcpHeader);
+  // Always-current reference to spec, used in effects that can't list spec as a dep.
+  const specRef = useRef(spec);
+  specRef.current = spec;
+
   const diags = useMemo(() => validate(spec), [spec]);
   const output = useMemo(
-    () => (target === "ascii" ? renderAscii(spec) : target === "c" ? generateC(spec) : generateVest(spec)),
+    () =>
+      target === "ascii"
+        ? renderAscii(spec)
+        : target === "c"
+          ? generateC(spec)
+          : target === "vest"
+            ? generateVest(spec)
+            : "",
     [spec, target],
   );
 
   const undo = () => { history.undo(); setSelected(null); };
   const redo = () => { history.redo(); setSelected(null); };
+
+  // Sync JSON textarea from spec when not editing (undo/redo/preset changes).
+  useEffect(() => {
+    if (!jsonFocusedRef.current) {
+      lastValidSpecRef.current = spec;
+      setJsonText(JSON.stringify(spec, null, 2));
+      setJsonError(null);
+    }
+  }, [spec]);
+
+  // Re-initialize JSON textarea when switching to the JSON tab.
+  useEffect(() => {
+    if (target === "json") {
+      lastValidSpecRef.current = specRef.current;
+      setJsonText(JSON.stringify(specRef.current, null, 2));
+      setJsonError(null);
+    }
+  // specRef is a ref, intentionally excluded from deps.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+
+  const handleJsonFocus = () => {
+    jsonFocusedRef.current = true;
+    history.checkpoint();
+  };
+
+  const handleJsonChange = (text: string) => {
+    setJsonText(text);
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        typeof (parsed as Record<string, unknown>).name !== "string" ||
+        typeof (parsed as Record<string, unknown>).rowBits !== "number" ||
+        !Array.isArray((parsed as Record<string, unknown>).fields)
+      ) {
+        setJsonError('Must have "name" (string), "rowBits" (number), and "fields" (array)');
+        return;
+      }
+      const candidate = parsed as HeaderSpec;
+      const errs = validate(candidate).filter((d) => d.severity === "error");
+      if (errs.length) {
+        setJsonError(errs.map((d) => d.message).join(" · "));
+        return;
+      }
+      setJsonError(null);
+      lastValidSpecRef.current = candidate;
+      history.replace(candidate);
+    } catch (e) {
+      setJsonError(e instanceof Error ? e.message : "Invalid JSON");
+    }
+  };
+
+  const handleJsonBlur = () => {
+    jsonFocusedRef.current = false;
+    if (jsonError) {
+      // Revert to last known-good spec so the textarea stays consistent.
+      setJsonText(JSON.stringify(lastValidSpecRef.current, null, 2));
+      setJsonError(null);
+    } else {
+      // Commit the edit as a single undoable step and re-format.
+      history.set(lastValidSpecRef.current);
+      setJsonText(JSON.stringify(lastValidSpecRef.current, null, 2));
+    }
+  };
 
   // Keyboard: undo/redo + Escape to deselect (ignored while typing in a field).
   useEffect(() => {
@@ -110,9 +191,9 @@ export function App() {
       </div>
 
       <div style={{ display: "flex", gap: 8, margin: "16px 0 8px" }}>
-        {(["ascii", "c", "vest"] as const).map((t) => (
+        {(["ascii", "c", "vest", "json"] as const).map((t) => (
           <button key={t} onClick={() => setTarget(t)} style={{ ...btn, background: target === t ? "#222" : "#fff", color: target === t ? "#fff" : "#222" }}>
-            {t === "ascii" ? "ASCII diagram" : t === "c" ? "C struct" : "Vest (.vest)"}
+            {t === "ascii" ? "ASCII diagram" : t === "c" ? "C struct" : t === "vest" ? "Vest (.vest)" : "JSON"}
           </button>
         ))}
       </div>
@@ -127,9 +208,38 @@ export function App() {
         </ul>
       )}
 
-      <pre style={{ background: "#f6f8fa", color: "#1f2328", border: "1px solid #e5e5e5", padding: "1rem", borderRadius: 8, overflowX: "auto", fontSize: 13, lineHeight: 1.5 }}>
-        {output}
-      </pre>
+      {target === "json" ? (
+        <div>
+          <textarea
+            style={{
+              width: "100%",
+              minHeight: 320,
+              background: "#f6f8fa",
+              color: "#1f2328",
+              border: `1px solid ${jsonError ? "#c00" : "#e5e5e5"}`,
+              padding: "1rem",
+              borderRadius: 8,
+              fontSize: 13,
+              lineHeight: 1.5,
+              fontFamily: "monospace, monospace",
+              boxSizing: "border-box",
+              resize: "vertical",
+            }}
+            value={jsonText}
+            onChange={(e) => handleJsonChange(e.target.value)}
+            onFocus={handleJsonFocus}
+            onBlur={handleJsonBlur}
+            spellCheck={false}
+          />
+          {jsonError && (
+            <div style={{ color: "#a00", fontSize: 13, marginTop: 4 }}>{jsonError}</div>
+          )}
+        </div>
+      ) : (
+        <pre style={{ background: "#f6f8fa", color: "#1f2328", border: "1px solid #e5e5e5", padding: "1rem", borderRadius: 8, overflowX: "auto", fontSize: 13, lineHeight: 1.5 }}>
+          {output}
+        </pre>
+      )}
     </main>
   );
 }
