@@ -8,8 +8,9 @@ import type { HeaderSpec } from "./ir/index.ts";
 import { GridEditor } from "./editor/GridEditor.tsx";
 import { Inspector } from "./editor/Inspector.tsx";
 import { useHistory } from "./editor/useHistory.ts";
+import { parseAscii } from "./parsers/ascii.ts";
 
-type Target = "ascii" | "c" | "vest" | "json";
+type Target = "ascii" | "c" | "vest" | "json" | "from-ascii";
 
 const isTextEntry = (el: Element | null) =>
   !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
@@ -25,6 +26,10 @@ export function App() {
   const [jsonError, setJsonError] = useState<string | null>(null);
   const jsonFocusedRef = useRef(false);
   const lastValidSpecRef = useRef<HeaderSpec>(tcpHeader);
+
+  const [asciiText, setAsciiText] = useState("");
+  const [asciiError, setAsciiError] = useState<string | null>(null);
+  const [asciiInfo, setAsciiInfo] = useState<string | null>(null);
   // Always-current reference to spec, used in effects that can't list spec as a dep.
   const specRef = useRef(spec);
   specRef.current = spec;
@@ -111,6 +116,31 @@ export function App() {
     }
   };
 
+  const handleAsciiChange = (text: string) => {
+    setAsciiText(text);
+    if (!text.trim()) {
+      setAsciiError(null);
+      setAsciiInfo(null);
+      return;
+    }
+    const result = parseAscii(text);
+    if (!result.ok) {
+      setAsciiError(result.error);
+      setAsciiInfo(null);
+      return;
+    }
+    const errs = validate(result.spec).filter((d) => d.severity === "error");
+    if (errs.length) {
+      setAsciiError(errs.map((d) => d.message).join(" · "));
+      setAsciiInfo(null);
+      return;
+    }
+    setAsciiError(null);
+    setAsciiInfo(`Loaded ${result.spec.fields.length} field${result.spec.fields.length === 1 ? "" : "s"}`);
+    history.set(result.spec);
+    setSelected(null);
+  };
+
   // Keyboard: undo/redo + Escape to deselect (ignored while typing in a field).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -190,15 +220,15 @@ export function App() {
         </div>
       </div>
 
-      <div style={{ display: "flex", gap: 8, margin: "16px 0 8px" }}>
-        {(["ascii", "c", "vest", "json"] as const).map((t) => (
+      <div style={{ display: "flex", gap: 8, margin: "16px 0 8px", flexWrap: "wrap" }}>
+        {(["ascii", "c", "vest", "json", "from-ascii"] as const).map((t) => (
           <button key={t} onClick={() => setTarget(t)} style={{ ...btn, background: target === t ? "#222" : "#fff", color: target === t ? "#fff" : "#222" }}>
-            {t === "ascii" ? "ASCII diagram" : t === "c" ? "C struct" : t === "vest" ? "Vest (.vest)" : "JSON"}
+            {t === "ascii" ? "ASCII diagram" : t === "c" ? "C struct" : t === "vest" ? "Vest (.vest)" : t === "json" ? "JSON" : "from ASCII"}
           </button>
         ))}
       </div>
 
-      {diags.length > 0 && (
+      {diags.length > 0 && target !== "from-ascii" && (
         <ul style={{ fontSize: 13, paddingLeft: 18 }}>
           {diags.map((d, i) => (
             <li key={i} style={{ color: d.severity === "error" ? "#a00" : "#a60" }}>
@@ -233,6 +263,35 @@ export function App() {
           />
           {jsonError && (
             <div style={{ color: "#a00", fontSize: 13, marginTop: 4 }}>{jsonError}</div>
+          )}
+        </div>
+      ) : target === "from-ascii" ? (
+        <div>
+          <textarea
+            style={{
+              width: "100%",
+              minHeight: 320,
+              background: "#f6f8fa",
+              color: "#1f2328",
+              border: `1px solid ${asciiError ? "#c00" : asciiInfo ? "#090" : "#e5e5e5"}`,
+              padding: "1rem",
+              borderRadius: 8,
+              fontSize: 13,
+              lineHeight: 1.5,
+              fontFamily: "monospace, monospace",
+              boxSizing: "border-box",
+              resize: "vertical",
+            }}
+            value={asciiText}
+            onChange={(e) => handleAsciiChange(e.target.value)}
+            placeholder={"Paste an RFC-style ASCII bit diagram here, e.g.:\n\nMyHeader\n\n 0                   1                   2                   3\n 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1\n+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n|          Source Port          |       Destination Port        |\n+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+"}
+            spellCheck={false}
+          />
+          {asciiError && (
+            <div style={{ color: "#a00", fontSize: 13, marginTop: 4 }}>{asciiError}</div>
+          )}
+          {asciiInfo && !asciiError && (
+            <div style={{ color: "#070", fontSize: 13, marginTop: 4 }}>{asciiInfo} — switch to another tab to inspect or export</div>
           )}
         </div>
       ) : (
